@@ -71,6 +71,22 @@ export async function seedDemo(base) {
     title: 'PGT Chemistry', subject: 'Chemistry', min_level: 4, teaching_qual: 'B.Ed', min_exp_years: 3,
     salary_min: 45000, salary_max: 60000, schedule: 'Monday to Saturday, 7:30 am – 2:30 pm', perks: 'On-campus accommodation.',
   });
+
+  // "Our Faculty": current staff, plus one vacant post.
+  await call('POST', '/positions', school, {
+    title: 'TGT Science', subject: 'Science', min_level: 3, teaching_qual: 'B.Ed', min_exp_years: 2,
+    salary_min: 30000, salary_max: 40000, schedule: 'Monday to Saturday, 7:30 am – 2:00 pm', perks: 'PF, school transport.',
+    count: 2, staff: [{ name: 'Meera Iyer', mobile: '98260 11111' }, { name: 'Arjun Mehta', mobile: '98260 22222' }],
+  });
+  await call('POST', '/positions', school, {
+    title: 'PRT Hindi', subject: 'Hindi', min_level: 3, teaching_qual: 'D.El.Ed / D.Ed', min_exp_years: 1,
+    salary_min: 20000, salary_max: 26000, schedule: 'Monday to Saturday, 7:30 am – 1:30 pm', perks: 'Lunch provided.',
+    staff: [{ name: 'Sunita Sharma', mobile: '98260 33333' }],
+  });
+  await call('POST', '/positions', school, {
+    title: 'PGT Physics', subject: 'Physics', min_level: 4, teaching_qual: 'B.Ed', min_exp_years: 2,
+    qualifications_note: 'M.Sc Physics.', salary_min: 42000, salary_max: 55000, schedule: 'Monday to Saturday, 7:30 am – 2:30 pm', perks: 'On-campus accommodation.',
+  });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

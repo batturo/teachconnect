@@ -15,6 +15,8 @@ import Updates from './pages/Updates.jsx';
 import Profile from './pages/Profile.jsx';
 import VacancyForm from './pages/VacancyForm.jsx';
 import VacancyManage from './pages/VacancyManage.jsx';
+import Faculty from './pages/Faculty.jsx';
+import PositionForm from './pages/PositionForm.jsx';
 
 const HOME = { teacher: TeacherHome, school: SchoolHome, agency: ManagerHome, college: ManagerHome };
 
@@ -70,6 +72,9 @@ export default function App() {
                 <Route path="/vacancies/new" element={<VacancyForm />} />
                 <Route path="/vacancies/:id" element={<VacancyManage />} />
                 <Route path="/vacancies/:id/edit" element={<VacancyForm />} />
+                <Route path="/faculty" element={<Faculty />} />
+                <Route path="/faculty/new" element={<PositionForm />} />
+                <Route path="/faculty/:id/edit" element={<PositionForm />} />
               </>}
               <Route path="*" element={<Navigate to="/home" replace />} />
             </Route>

@@ -18,6 +18,7 @@ Four account types: **Teacher**, **School**, **Work Agency**, **College**.
 | Dashboard | Teachers see the vacancies they are eligible for, and upcoming interviews |
 | Search | Keyword, subject, city/area, minimum salary, "only eligible" filter, distance from the teacher's GPS pin |
 | Apply / interview | Teachers apply; schools view full applicant profiles, shortlist, select, reject, schedule or reschedule interviews |
+| Our Faculty (schools) | Every teaching position at the school with its requirements, and who holds it. Add several identical positions at once and enter current staff. Hiring an applicant puts them in a position; removing a teacher re-posts the vacancy with the same requirements in one step (`/positions` routes in `server/src/app.js`) |
 | 30-day check | 30 days after listing the school is asked "still available?" (Updates + email). No answer within 5 days moves it to **Outdated**; the school can re-list it (`server/src/lifecycle.js`) |
 
 ## Run it

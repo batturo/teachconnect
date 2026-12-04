@@ -54,6 +54,32 @@ CREATE TABLE IF NOT EXISTS teachers (
 );
 CREATE INDEX IF NOT EXISTS teachers_managed_by ON teachers(managed_by);
 
+-- "Our Faculty": each teaching post a school has, with the requirements for it.
+-- A post is filled when staff_name is set: by hiring an applicant (teacher_id set)
+-- or by entering a teacher who is already on the staff. staff_name is kept even
+-- if the linked teacher profile is later deleted.
+CREATE TABLE IF NOT EXISTS positions (
+  id INTEGER PRIMARY KEY,
+  school_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  min_level INTEGER NOT NULL DEFAULT 0,
+  teaching_qual TEXT NOT NULL DEFAULT '',
+  qualifications_note TEXT NOT NULL DEFAULT '',
+  min_exp_years REAL NOT NULL DEFAULT 0,
+  experience_note TEXT NOT NULL DEFAULT '',
+  salary_min INTEGER, salary_max INTEGER,
+  schedule TEXT NOT NULL DEFAULT '',
+  perks TEXT NOT NULL DEFAULT '',
+  teacher_id INTEGER REFERENCES teachers(id) ON DELETE SET NULL,
+  staff_name TEXT NOT NULL DEFAULT '',
+  staff_mobile TEXT NOT NULL DEFAULT '',
+  filled_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS positions_school ON positions(school_id);
+
 CREATE TABLE IF NOT EXISTS vacancies (
   id INTEGER PRIMARY KEY,
   school_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -72,7 +98,8 @@ CREATE TABLE IF NOT EXISTS vacancies (
     CHECK (status IN ('active','pending_verification','outdated','closed')),
   created_at TEXT NOT NULL,
   verified_at TEXT NOT NULL,   -- listing date, or the last time the school confirmed it is open
-  reminder_at TEXT             -- when the "still available?" reminder was sent
+  reminder_at TEXT,            -- when the "still available?" reminder was sent
+  position_id INTEGER REFERENCES positions(id) ON DELETE SET NULL  -- the faculty post it is for
 );
 CREATE INDEX IF NOT EXISTS vacancies_status ON vacancies(status, verified_at);
 CREATE INDEX IF NOT EXISTS vacancies_school ON vacancies(school_id);
@@ -112,6 +139,16 @@ export function openDb() {
   db = new DatabaseSync(path);
   db.exec(`PRAGMA journal_mode = ${journal}; PRAGMA foreign_keys = ON;`);
   db.exec(SCHEMA);
+  migrate();
+}
+
+// Bring databases created by older versions up to date.
+function migrate() {
+  const cols = db.prepare('PRAGMA table_info(vacancies)').all().map((c) => c.name);
+  if (!cols.includes('position_id')) {
+    db.exec('ALTER TABLE vacancies ADD COLUMN position_id INTEGER REFERENCES positions(id) ON DELETE SET NULL');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS vacancies_position ON vacancies(position_id)');
 }
 export const closeDb = () => db.close();
 openDb();

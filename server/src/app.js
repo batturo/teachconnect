@@ -311,17 +311,26 @@ api.get('/vacancies/:id', wrap((req, res) => {
 // ---------- vacancies: school's side ----------
 const school = requireRole('school');
 
-api.post('/vacancies', school, wrap((req, res) => {
-  const org = get('SELECT * FROM orgs WHERE user_id = ?', req.user.id);
+// Create a vacancy (optionally for a faculty position) and tell eligible teachers.
+function requireSchoolProfile(user) {
+  const org = get('SELECT * FROM orgs WHERE user_id = ?', user.id);
   if (!org.address || !org.mobile) fail(400, 'Please complete your school profile (address and mobile number) before posting a vacancy.');
-  const data = vacancyInput(req.body);
+  return org;
+}
+
+function createVacancy(user, data, positionId = null) {
+  const org = requireSchoolProfile(user);
   const t = now();
   const { lastInsertRowid: id } = run(
-    `INSERT INTO vacancies (school_id, ${VACANCY_COLS.join(', ')}, created_at, verified_at) VALUES (?, ${VACANCY_COLS.map(() => '?').join(', ')}, ?, ?)`,
-    req.user.id, ...VACANCY_COLS.map((c) => data[c]), t, t);
+    `INSERT INTO vacancies (school_id, ${VACANCY_COLS.join(', ')}, created_at, verified_at, position_id) VALUES (?, ${VACANCY_COLS.map(() => '?').join(', ')}, ?, ?, ?)`,
+    user.id, ...VACANCY_COLS.map((c) => data[c]), t, t, positionId);
   const vacancy = get('SELECT * FROM vacancies WHERE id = ?', id);
   announce(vacancy, org);
-  res.status(201).json(vacancy);
+  return vacancy;
+}
+
+api.post('/vacancies', school, wrap((req, res) => {
+  res.status(201).json(createVacancy(req.user, vacancyInput(req.body)));
 }));
 
 // Put the new vacancy in the Updates section of every eligible teacher
@@ -369,6 +378,113 @@ api.get('/vacancies/:id/applications', school, wrap((req, res) => {
     const via = teacher.managed_by ? get('SELECT name, mobile, email FROM orgs WHERE user_id = ?', teacher.managed_by) : null;
     return { ...a, teacher, via, ...eligibility(teacher, v) };
   }));
+}));
+
+// ---------- "Our Faculty": the school's teaching posts ----------
+const OPEN_VACANCY_OF = (alias) =>
+  `(SELECT v.id FROM vacancies v WHERE v.position_id = ${alias}.id AND v.status IN ('active','pending_verification') ORDER BY v.id DESC LIMIT 1)`;
+
+function ownPosition(user, id) {
+  const p = get('SELECT * FROM positions WHERE id = ?', id);
+  if (!p || p.school_id !== user.id) fail(404, 'Position not found.');
+  return p;
+}
+
+function positionView(p) {
+  const out = { ...p, filled: Boolean(p.staff_name) };
+  const t = p.teacher_id ? parseTeacher(get('SELECT * FROM teachers WHERE id = ?', p.teacher_id)) : null;
+  out.teacher = t;
+  const vid = get(`SELECT ${OPEN_VACANCY_OF('p')} AS id FROM positions p WHERE p.id = ?`, p.id).id;
+  out.open_vacancy = vid ? get(`SELECT id, status, created_at, (SELECT COUNT(*) FROM applications a WHERE a.vacancy_id = vacancies.id) AS application_count
+    FROM vacancies WHERE id = ?`, vid) : null;
+  return out;
+}
+
+function staffInput(body) {
+  const name = str(body?.name, 120), mobile = str(body?.mobile, 20);
+  if (mobile && !MOBILE_RE.test(mobile)) fail(400, 'Please enter a valid mobile number.');
+  return { name, mobile };
+}
+
+function fillPosition(positionId, { teacherId = null, name, mobile }) {
+  run('UPDATE positions SET teacher_id = ?, staff_name = ?, staff_mobile = ?, filled_at = ? WHERE id = ?',
+    teacherId, name, mobile, now(), positionId);
+}
+
+function postVacancyFor(user, p) {
+  if (p.staff_name) fail(409, 'This position is filled. Remove the teacher first.');
+  const open = get(`SELECT ${OPEN_VACANCY_OF('p')} AS id FROM positions p WHERE p.id = ?`, p.id).id;
+  if (open) fail(409, 'A vacancy for this position is already open.');
+  return createVacancy(user, Object.fromEntries(VACANCY_COLS.map((c) => [c, p[c]])), p.id);
+}
+
+api.get('/positions', school, wrap((req, res) => {
+  const rows = all('SELECT * FROM positions WHERE school_id = ? ORDER BY title COLLATE NOCASE, id', req.user.id);
+  res.json(rows.map(positionView));
+}));
+
+// Create one or more identical posts. `staff` names teachers already in some of them;
+// `post_vacancies` advertises the ones left empty straight away.
+api.post('/positions', school, wrap((req, res) => {
+  const data = vacancyInput(req.body);
+  const count = Math.trunc(num(req.body.count) ?? 1);
+  if (count < 1 || count > 100) fail(400, 'Number of positions must be between 1 and 100.');
+  const staff = (Array.isArray(req.body.staff) ? req.body.staff.slice(0, count) : []).map(staffInput);
+  if (req.body.post_vacancies) requireSchoolProfile(req.user);
+  const created = [];
+  db.exec('BEGIN');
+  try {
+    for (let i = 0; i < count; i++) {
+      const { lastInsertRowid: id } = run(
+        `INSERT INTO positions (school_id, ${VACANCY_COLS.join(', ')}, created_at) VALUES (?, ${VACANCY_COLS.map(() => '?').join(', ')}, ?)`,
+        req.user.id, ...VACANCY_COLS.map((c) => data[c]), now());
+      if (staff[i]?.name) fillPosition(id, staff[i]);
+      created.push(get('SELECT * FROM positions WHERE id = ?', id));
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  // One vacancy per empty post: a vacancy is for a single position.
+  if (req.body.post_vacancies) for (const p of created) if (!p.staff_name) postVacancyFor(req.user, p);
+  res.status(201).json(created.map((p) => positionView(get('SELECT * FROM positions WHERE id = ?', p.id))));
+}));
+
+api.get('/positions/:id', school, wrap((req, res) => res.json(positionView(ownPosition(req.user, req.params.id)))));
+
+api.put('/positions/:id', school, wrap((req, res) => {
+  const p = ownPosition(req.user, req.params.id);
+  const data = vacancyInput(req.body);
+  run(`UPDATE positions SET ${VACANCY_COLS.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, ...VACANCY_COLS.map((c) => data[c]), p.id);
+  res.json(positionView(ownPosition(req.user, p.id)));
+}));
+
+api.delete('/positions/:id', school, wrap((req, res) => {
+  const p = ownPosition(req.user, req.params.id);
+  run('DELETE FROM positions WHERE id = ?', p.id);
+  res.json({ ok: true });
+}));
+
+// Enter a teacher who already works at the school (not hired through the portal).
+api.put('/positions/:id/staff', school, wrap((req, res) => {
+  const p = ownPosition(req.user, req.params.id);
+  if (p.staff_name) fail(409, 'This position is already filled.');
+  const staff = staffInput(req.body);
+  if (!staff.name) fail(400, "Please enter the teacher's name.");
+  fillPosition(p.id, staff);
+  res.json(positionView(ownPosition(req.user, p.id)));
+}));
+
+// Remove the teacher from the post; with post_vacancy, advertise it again with the same requirements.
+api.post('/positions/:id/vacate', school, wrap((req, res) => {
+  const p = ownPosition(req.user, req.params.id);
+  if (!p.staff_name) fail(409, 'This position is already vacant.');
+  if (req.body.post_vacancy) requireSchoolProfile(req.user);
+  run("UPDATE positions SET teacher_id = NULL, staff_name = '', staff_mobile = '', filled_at = NULL WHERE id = ?", p.id);
+  const vacancy = req.body.post_vacancy ? postVacancyFor(req.user, ownPosition(req.user, p.id)) : null;
+  res.json({ position: positionView(ownPosition(req.user, p.id)), vacancy });
+}));
+
+api.post('/positions/:id/vacancy', school, wrap((req, res) => {
+  res.status(201).json(postVacancyFor(req.user, ownPosition(req.user, req.params.id)));
 }));
 
 // ---------- applications ----------
@@ -456,6 +572,36 @@ api.put('/applications/:id/interview', wrap((req, res) => {
   sendMail(teacher.email || get('SELECT email FROM users WHERE id = ?', owner).email, title,
     `${body}\nWhen: ${when.toUTCString()}\n${notes}`);
   res.json(get('SELECT * FROM applications WHERE id = ?', a.id));
+}));
+
+// Hire an applicant into a faculty post: an existing vacant one, or a new one
+// with this vacancy's requirements (position_id = 'new').
+api.post('/applications/:id/hire', wrap((req, res) => {
+  const { a, vacancy, teacher, isSchool } = loadApplication(req.user, req.params.id);
+  if (!isSchool) fail(403, 'Only the school can hire an applicant.');
+  let positionId;
+  if (req.body.position_id === 'new') {
+    const { lastInsertRowid } = run(
+      `INSERT INTO positions (school_id, ${VACANCY_COLS.join(', ')}, created_at) VALUES (?, ${VACANCY_COLS.map(() => '?').join(', ')}, ?)`,
+      req.user.id, ...VACANCY_COLS.map((c) => vacancy[c]), now());
+    positionId = Number(lastInsertRowid);
+  } else {
+    const p = ownPosition(req.user, req.body.position_id);
+    if (p.staff_name) fail(409, `"${p.title}" is already filled by ${p.staff_name}.`);
+    positionId = p.id;
+  }
+  fillPosition(positionId, { teacherId: teacher.id, name: teacher.name, mobile: teacher.mobile });
+  run("UPDATE applications SET status = 'hired', interview_at = NULL, interview_mode = '', interview_location = '', interview_notes = '' WHERE id = ?", a.id);
+  if (!vacancy.position_id) run('UPDATE vacancies SET position_id = ? WHERE id = ?', positionId, vacancy.id);
+  if (req.body.close_vacancy) run("UPDATE vacancies SET status = 'closed', reminder_at = NULL WHERE id = ?", vacancy.id);
+
+  const school = get('SELECT name FROM orgs WHERE user_id = ?', vacancy.school_id);
+  notify(teacherOwner(teacher), {
+    type: 'application_status',
+    title: `${teacher.user_id ? 'You have' : teacher.name + ' has'} been hired for "${vacancy.title}" at ${school.name}`,
+    vacancyId: vacancy.id, teacherId: teacher.user_id ? null : teacher.id,
+  });
+  res.json({ application: get('SELECT * FROM applications WHERE id = ?', a.id), position: positionView(ownPosition(req.user, positionId)) });
 }));
 
 // ---------- updates feed ----------

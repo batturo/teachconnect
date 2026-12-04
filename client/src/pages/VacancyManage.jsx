@@ -50,7 +50,7 @@ function InterviewForm({ a, onDone, onCancel }) {
   );
 }
 
-function TeacherProfile({ t }) {
+export function TeacherProfile({ t }) {
   const { meta } = useSession();
   const level = (id) => meta.levels.find((l) => l.id === id)?.label;
   const rows = [
@@ -71,9 +71,57 @@ function TeacherProfile({ t }) {
   return <dl className="details compact">{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
 }
 
-function Applicant({ a, reload }) {
+// Hire an applicant and put them in a position on the school's faculty list.
+function HireForm({ a, v, onDone, onCancel }) {
+  const positions = useLoad('/positions');
+  const [choice, setChoice] = useState(null);
+  const [closeVacancy, setCloseVacancy] = useState(true);
+  const { busy, error, run } = useAction();
+
+  const vacant = (positions.data ?? []).filter((p) => !p.filled);
+  const fallback = vacant.find((p) => p.id === v.position_id)?.id ?? vacant.find((p) => p.title === v.title)?.id ?? 'new';
+  const selected = choice ?? fallback;
+
+  const submit = (e) => {
+    e.preventDefault();
+    run(async () => {
+      await api(`/applications/${a.id}/hire`, { method: 'POST', body: { position_id: selected, close_vacancy: closeVacancy } });
+      await onDone();
+    });
+  };
+
+  return (
+    <form onSubmit={submit} className="subform">
+      <h4>Hire {a.teacher.name}</h4>
+      <Loading state={positions}>
+        {() => (
+          <label className="field">
+            <span className="field-label">Position in Our Faculty</span>
+            <select value={selected} onChange={(e) => setChoice(e.target.value === 'new' ? 'new' : Number(e.target.value))}>
+              {vacant.map((p) => <option key={p.id} value={p.id}>{p.title}{p.subject && ` (${p.subject})`}{p.id === v.position_id ? ' – this vacancy' : ''}</option>)}
+              <option value="new">New position: {v.title} (same requirements as this vacancy)</option>
+            </select>
+            <span className="hint">{vacant.length ? 'Only vacant positions are listed.' : 'You have no vacant positions, so a new one will be added.'}</span>
+          </label>
+        )}
+      </Loading>
+      <label className="check">
+        <input type="checkbox" checked={closeVacancy} onChange={(e) => setCloseVacancy(e.target.checked)} />
+        Close this vacancy (no more applications)
+      </label>
+      <Alert>{error}</Alert>
+      <div className="actions">
+        <button className="btn btn-primary btn-sm" disabled={busy || !positions.data}>{busy ? 'Hiring…' : 'Confirm hire'}</button>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function Applicant({ a, v, reload }) {
   const [open, setOpen] = useState(false);
   const [scheduling, setScheduling] = useState(false);
+  const [hiring, setHiring] = useState(false);
   const { busy, error, run } = useAction();
   const setStatus = (status) => run(async () => { await api(`/applications/${a.id}/status`, { method: 'PUT', body: { status } }); await reload(); });
   const t = a.teacher;
@@ -97,11 +145,12 @@ function Applicant({ a, reload }) {
       <Alert>{error}</Alert>
       <div className="actions wrap">
         <button className="btn btn-sm btn-outline" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? 'Hide profile' : 'View profile'}</button>
-        <button className="btn btn-sm btn-primary" onClick={() => setScheduling(true)} disabled={busy}>{a.interview_at ? 'Reschedule interview' : 'Schedule interview'}</button>
+        <button className="btn btn-sm btn-primary" onClick={() => { setScheduling(true); setHiring(false); }} disabled={busy}>{a.interview_at ? 'Reschedule interview' : 'Schedule interview'}</button>
         {a.status === 'applied' && <button className="btn btn-sm btn-outline" onClick={() => setStatus('shortlisted')} disabled={busy}>Shortlist</button>}
-        {a.status !== 'hired' && <button className="btn btn-sm btn-outline" onClick={() => setStatus('hired')} disabled={busy}>Mark selected</button>}
+        {a.status !== 'hired' && <button className="btn btn-sm btn-outline" onClick={() => { setHiring(true); setScheduling(false); }} disabled={busy}>Hire</button>}
         {a.status !== 'rejected' && <button className="btn btn-sm btn-ghost danger" onClick={() => setStatus('rejected')} disabled={busy}>Reject</button>}
       </div>
+      {hiring && <HireForm a={a} v={v} onCancel={() => setHiring(false)} onDone={async () => { setHiring(false); await reload(); }} />}
       {scheduling && <InterviewForm a={a} onCancel={() => setScheduling(false)} onDone={async () => { setScheduling(false); await reload(); }} />}
       {open && <TeacherProfile t={t} />}
       <p className="muted small">Applied {dateText(a.created_at)}</p>
@@ -125,6 +174,7 @@ export default function VacancyManage() {
           {v.status === 'outdated' && <Alert kind="warn"><span>This vacancy is outdated and hidden from teachers because the 30-day reminder was not answered.</span></Alert>}
           <section className="card">
             <div className="between"><h1>{v.title}</h1><Badge status={v.status} /></div>
+            {v.position_id && <p className="small">For a position in <Link to="/faculty">Our Faculty</Link></p>}
             <p className="muted small">Listed {dateText(v.created_at)}{v.verified_at !== v.created_at && ` · last confirmed ${dateText(v.verified_at)}`}</p>
             <VacancyDetails v={v} />
             <Alert>{error}</Alert>
@@ -139,7 +189,7 @@ export default function VacancyManage() {
             <h2>Applicants</h2>
             <Loading state={applicants}>
               {(rows) => rows.length
-                ? <ul className="list">{rows.map((a) => <Applicant key={a.id} a={a} reload={applicants.reload} />)}</ul>
+                ? <ul className="list">{rows.map((a) => <Applicant key={a.id} a={a} v={v} reload={() => Promise.all([applicants.reload(), vacancy.reload()])} />)}</ul>
                 : <Empty title="No applications yet">Eligible teachers have been notified about this vacancy.</Empty>}
             </Loading>
           </section>
