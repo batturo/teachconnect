@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, useLoad, salaryText, dateText } from '../api.js';
+import { api, useLoad, useSession, salaryText, dateText } from '../api.js';
 import { Loading, Empty, PageHead, Alert, useAction } from '../components/ui.jsx';
 import { Requirements } from '../components/VacancyCard.jsx';
 import { TeacherProfile } from './VacancyManage.jsx';
@@ -38,12 +38,13 @@ function AddStaffForm({ p, onDone, onCancel }) {
 }
 
 function RemoveForm({ p, onDone, onCancel }) {
+  const told = useToldText();
   const [repost, setRepost] = useState(true);
   const { busy, error, run } = useAction();
   const remove = () => run(async () => {
     const out = await api(`/positions/${p.id}/vacate`, { method: 'POST', body: { post_vacancy: repost } });
     await onDone(out.vacancy
-      ? { text: `${p.staff_name} removed. A vacancy for "${p.title}" has been posted with the same requirements and eligible teachers have been notified.`, vacancyId: out.vacancy.id }
+      ? { text: `${p.staff_name} removed. A vacancy for "${p.title}" has been posted with the same requirements; ${told}.`, vacancyId: out.vacancy.id }
       : `${p.staff_name} removed. The position is now vacant.`);
   });
   return (
@@ -62,13 +63,22 @@ function RemoveForm({ p, onDone, onCancel }) {
   );
 }
 
+// What to say after posting: teachers are told only once the school is approved.
+const useToldText = () => {
+  const { me } = useSession();
+  return me.profile.approval_status === 'approved'
+    ? 'eligible teachers have been notified'
+    : 'teachers will see it once your school is approved';
+};
+
 function PositionCard({ p, reload, notice }) {
+  const told = useToldText();
   const [panel, setPanel] = useState(null); // 'profile' | 'remove' | 'staff'
   const { busy, error, run } = useAction();
   const done = async (message) => { setPanel(null); notice(message); await reload(); };
   const post = () => run(async () => {
     const v = await api(`/positions/${p.id}/vacancy`, { method: 'POST' });
-    await done({ text: `Vacancy for "${p.title}" posted and eligible teachers have been notified.`, vacancyId: v.id });
+    await done({ text: `Vacancy for "${p.title}" posted; ${told}.`, vacancyId: v.id });
   });
   const remove = () => {
     if (window.confirm(`Delete the position "${p.title}"${p.filled ? ` held by ${p.staff_name}` : ''}? This cannot be undone.`)) {

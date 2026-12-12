@@ -8,6 +8,16 @@ const TOKEN_KEY = 'teachconnect.token';
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
 export const setToken = (t) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY));
 
+// The account type stored in the login token (no network call). Used to tell the administrator apart.
+export function tokenRole() {
+  try {
+    const part = getToken().split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(atob(part)).role;
+  } catch {
+    return null;
+  }
+}
+
 export async function api(path, { method = 'GET', body } = {}) {
   let res;
   try {
@@ -87,6 +97,7 @@ export function ago(iso) {
 }
 
 export const ROLE_LABEL = { teacher: 'Teacher', school: 'School', agency: 'Work Agency', college: 'College' };
+export const ADMIN_LABEL = 'Administrator';
 export const STATUS_LABEL = {
   applied: 'Applied', shortlisted: 'Shortlisted', interview_scheduled: 'Interview scheduled',
   hired: 'Selected', rejected: 'Not selected',

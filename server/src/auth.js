@@ -1,4 +1,4 @@
-import { scryptSync, randomBytes, timingSafeEqual } from 'node:crypto';
+import { scryptSync, randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { get } from './db.js';
 
@@ -25,8 +25,36 @@ export function requireAuth(req, res, next) {
   try {
     const payload = jwt.verify(token, SECRET);
     const user = get('SELECT id, role, email FROM users WHERE id = ?', payload.sub);
-    if (!user) throw new Error('unknown user');
+    // The role must match too, so an administrator token can never act as a user.
+    if (!user || user.role !== payload.role) throw new Error('unknown user');
     req.user = user;
+    next();
+  } catch {
+    res.status(401).json({ error: 'Please log in again.' });
+  }
+}
+
+// ---------- administrator ----------
+// One administrator account, set with the ADMIN_EMAIL and ADMIN_PASSWORD environment
+// variables. There is no administrator until both are set.
+const adminEmail = () => (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+const digest = (s) => createHash('sha256').update(String(s)).digest();
+
+export function checkAdminLogin(email, password) {
+  const expected = process.env.ADMIN_PASSWORD;
+  if (!adminEmail() || !expected || typeof password !== 'string') return false;
+  return email === adminEmail() && timingSafeEqual(digest(password), digest(expected));
+}
+
+export const signAdminToken = () => jwt.sign({ sub: 'admin', role: 'admin', email: adminEmail() }, SECRET, { expiresIn: '12h' });
+
+export function requireAdmin(req, res, next) {
+  const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+  try {
+    const payload = jwt.verify(token, SECRET);
+    // Changing ADMIN_EMAIL signs the old administrator out.
+    if (payload.role !== 'admin' || !adminEmail() || payload.email !== adminEmail()) throw new Error('not admin');
+    req.admin = { role: 'admin', email: payload.email };
     next();
   } catch {
     res.status(401).json({ error: 'Please log in again.' });

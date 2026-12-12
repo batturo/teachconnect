@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { api, getToken, setToken, Session } from './api.js';
+import { api, getToken, setToken, tokenRole, Session } from './api.js';
 import Layout from './components/Layout.jsx';
 import Landing from './pages/Landing.jsx';
 import { Login, Register } from './pages/Auth.jsx';
@@ -17,8 +17,9 @@ import VacancyForm from './pages/VacancyForm.jsx';
 import VacancyManage from './pages/VacancyManage.jsx';
 import Faculty from './pages/Faculty.jsx';
 import PositionForm from './pages/PositionForm.jsx';
+import AdminHome from './pages/AdminHome.jsx';
 
-const HOME = { teacher: TeacherHome, school: SchoolHome, agency: ManagerHome, college: ManagerHome };
+const HOME = { teacher: TeacherHome, school: SchoolHome, agency: ManagerHome, college: ManagerHome, admin: AdminHome };
 
 export default function App() {
   const [meta, setMeta] = useState(null);
@@ -27,7 +28,8 @@ export default function App() {
   const [error, setError] = useState('');
 
   const refresh = useCallback(async () => {
-    setMe(getToken() ? await api('/me') : null);
+    if (!getToken()) return setMe(null);
+    setMe(await api(tokenRole() === 'admin' ? '/admin/me' : '/me'));
   }, []);
 
   useEffect(() => {
@@ -57,7 +59,7 @@ export default function App() {
           {me ? (
             <Route element={<Layout />}>
               <Route path="/home" element={<Home />} />
-              <Route path="/updates" element={<Updates />} />
+              {role !== 'admin' && <Route path="/updates" element={<Updates />} />}
               <Route path="/profile" element={<Profile />} />
               {seeker && <>
                 <Route path="/jobs" element={<Jobs />} />

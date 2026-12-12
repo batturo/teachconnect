@@ -160,6 +160,7 @@ function Applicant({ a, v, reload }) {
 
 export default function VacancyManage() {
   const { id } = useParams();
+  const { me } = useSession();
   const vacancy = useLoad(`/vacancies/${id}`);
   const applicants = useLoad(`/vacancies/${id}/applications`);
   const { busy, error, run } = useAction();
@@ -190,7 +191,9 @@ export default function VacancyManage() {
             <Loading state={applicants}>
               {(rows) => rows.length
                 ? <ul className="list">{rows.map((a) => <Applicant key={a.id} a={a} v={v} reload={() => Promise.all([applicants.reload(), vacancy.reload()])} />)}</ul>
-                : <Empty title="No applications yet">Eligible teachers have been notified about this vacancy.</Empty>}
+                : <Empty title="No applications yet">{me.profile.approval_status === 'approved'
+                  ? 'Eligible teachers have been notified about this vacancy.'
+                  : 'Teachers will see this vacancy once your school is approved.'}</Empty>}
             </Loading>
           </section>
         </div>

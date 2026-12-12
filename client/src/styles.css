@@ -246,3 +246,7 @@ input[type='checkbox'] { width: 20px; min-height: 20px; height: 20px; accent-col
   .staff-row input[type='tel'] { grid-column: 2; }
   .position .spacer { display: none; }
 }
+
+/* ---------- approvals ---------- */
+.approval-banner { align-items: flex-start; }
+.org-card { display: flex; flex-direction: column; gap: 12px; }

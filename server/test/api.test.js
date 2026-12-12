@@ -46,6 +46,8 @@ test('registration, login and profiles', async () => {
   teacher = await register('teacher', 'asha@example.com', 'Asha Verma');
   fresher = await register('teacher', 'new@example.com', 'New Teacher');
   agency = await register('agency', 'agency@example.com', 'EduStaff');
+  // Approval is covered in approval.test.js; here the school is simply approved.
+  (await import('../src/db.js')).run("UPDATE orgs SET approval_status = 'approved'");
   assert.ok(school && teacher && fresher && agency);
 
   assert.equal((await call('POST', '/auth/register', null, { role: 'school', email: 'school@example.com', name: 'x', password: 'password123' })).status, 409);

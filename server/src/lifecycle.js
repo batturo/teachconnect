@@ -13,7 +13,8 @@ export function runVacancyLifecycle(at = new Date()) {
   const graceDays = Math.round(graceMs() / 86400000);
 
   const expired = all(
-    "SELECT * FROM vacancies WHERE status = 'pending_verification' AND reminder_at <= ?", expireBefore);
+    `SELECT v.* FROM vacancies v JOIN orgs o ON o.user_id = v.school_id
+     WHERE v.status = 'pending_verification' AND v.reminder_at <= ? AND o.approval_status = 'approved'`, expireBefore);
   for (const v of expired) {
     run("UPDATE vacancies SET status = 'outdated' WHERE id = ?", v.id);
     notify(v.school_id, {
@@ -24,7 +25,9 @@ export function runVacancyLifecycle(at = new Date()) {
     });
   }
 
-  const due = all("SELECT * FROM vacancies WHERE status = 'active' AND verified_at <= ?", remindBefore);
+  // Only vacancies that are online: a school awaiting approval is not asked.
+  const due = all(`SELECT v.* FROM vacancies v JOIN orgs o ON o.user_id = v.school_id
+    WHERE v.status = 'active' AND v.verified_at <= ? AND o.approval_status = 'approved'`, remindBefore);
   for (const v of due) {
     run("UPDATE vacancies SET status = 'pending_verification', reminder_at = ? WHERE id = ?", iso, v.id);
     const body = `Please confirm within ${graceDays} days whether this vacancy is still open, otherwise it will be moved to outdated vacancies.`;

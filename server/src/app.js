@@ -3,7 +3,10 @@ import cors from 'cors';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { db, get, all, run, now, notify } from './db.js';
-import { hashPassword, verifyPassword, signToken, requireAuth, requireRole, rateLimit } from './auth.js';
+import {
+  hashPassword, verifyPassword, signToken, requireAuth, requireRole, rateLimit,
+  checkAdminLogin, signAdminToken, requireAdmin,
+} from './auth.js';
 import { eligibility, experienceYears, distanceKm } from './matching.js';
 import { sendMail } from './mailer.js';
 import {
@@ -110,6 +113,10 @@ const VACANCY_SELECT = `
          o.website AS school_website, o.lat AS school_lat, o.lng AS school_lng
   FROM vacancies v JOIN orgs o ON o.user_id = v.school_id`;
 const OPEN = "v.status IN ('active','pending_verification')";
+// What job seekers may see: open vacancies of approved schools.
+const LIVE = `${OPEN} AND o.approval_status = 'approved'`;
+// Schools and colleges need an administrator's approval before they are online.
+const NEEDS_APPROVAL = ['school', 'college'];
 
 // Teachers the current user may act for: themselves, or the ones they manage.
 function myTeachers(user) {
@@ -170,7 +177,12 @@ api.post('/auth/register', rateLimit(20, 15 * 60 * 1000), wrap((req, res) => {
     if (role === 'teacher') {
       run('INSERT INTO teachers (user_id, name, email, created_at, updated_at) VALUES (?,?,?,?,?)', id, name, email, now(), now());
     } else {
-      run('INSERT INTO orgs (user_id, name, email) VALUES (?,?,?)', id, name, email);
+      run('INSERT INTO orgs (user_id, name, email, approval_status) VALUES (?,?,?,?)',
+        id, name, email, NEEDS_APPROVAL.includes(role) ? 'pending' : 'approved');
+      if (NEEDS_APPROVAL.includes(role)) {
+        sendMail(process.env.ADMIN_EMAIL, `New ${role} waiting for approval: ${name}`,
+          `${name} (${email}) registered as a ${role}. Review it in the administrator area.`);
+      }
     }
     db.exec('COMMIT');
     res.status(201).json({ token: signToken({ id: Number(id), role }) });
@@ -178,12 +190,72 @@ api.post('/auth/register', rateLimit(20, 15 * 60 * 1000), wrap((req, res) => {
 }));
 
 api.post('/auth/login', rateLimit(20, 15 * 60 * 1000), wrap((req, res) => {
-  const user = get('SELECT * FROM users WHERE email = ?', str(req.body.email, 200).toLowerCase());
+  const email = str(req.body.email, 200).toLowerCase();
+  if (checkAdminLogin(email, req.body.password)) return res.json({ token: signAdminToken(), role: 'admin' });
+  const user = get('SELECT * FROM users WHERE email = ?', email);
   if (!user || typeof req.body.password !== 'string' || !verifyPassword(req.body.password, user.password_hash)) {
     fail(401, 'Incorrect email or password.');
   }
   res.json({ token: signToken(user) });
 }));
+
+// ---------- administrator: approving schools and colleges ----------
+const admin = express.Router();
+admin.use(requireAdmin);
+
+admin.get('/me', (req, res) => res.json({ user: { id: 'admin', role: 'admin', email: req.admin.email }, profile: null, unread: 0 }));
+
+admin.get('/organizations', wrap((req, res) => {
+  const rows = all(`
+    SELECT o.*, u.role, u.email AS login_email, u.created_at,
+      (SELECT COUNT(*) FROM vacancies v WHERE v.school_id = o.user_id) AS vacancy_count,
+      (SELECT COUNT(*) FROM vacancies v WHERE v.school_id = o.user_id AND v.status IN ('active','pending_verification')) AS open_vacancy_count,
+      (SELECT COUNT(*) FROM positions p WHERE p.school_id = o.user_id) AS position_count,
+      (SELECT COUNT(*) FROM teachers t WHERE t.managed_by = o.user_id) AS teacher_count
+    FROM orgs o JOIN users u ON u.id = o.user_id
+    WHERE u.role IN ('school','college')
+    ORDER BY CASE o.approval_status WHEN 'pending' THEN 0 ELSE 1 END, u.created_at DESC`);
+  res.json(rows);
+}));
+
+function reviewTarget(id) {
+  const org = get("SELECT o.*, u.role, u.email AS login_email FROM orgs o JOIN users u ON u.id = o.user_id WHERE o.user_id = ? AND u.role IN ('school','college')", id);
+  if (!org) fail(404, 'Organisation not found.');
+  return org;
+}
+
+admin.post('/organizations/:id/approve', wrap((req, res) => {
+  const org = reviewTarget(req.params.id);
+  if (org.approval_status === 'approved') fail(409, 'Already approved.');
+  run("UPDATE orgs SET approval_status = 'approved', approval_note = '', reviewed_at = ? WHERE user_id = ?", now(), org.user_id);
+  // The school's open vacancies go online now: the 30-day clock starts today and eligible teachers are told.
+  const open = all("SELECT * FROM vacancies WHERE school_id = ? AND status IN ('active','pending_verification')", org.user_id);
+  run("UPDATE vacancies SET status = 'active', verified_at = ?, reminder_at = NULL WHERE school_id = ? AND status IN ('active','pending_verification')", now(), org.user_id);
+  const fresh = get('SELECT * FROM orgs WHERE user_id = ?', org.user_id);
+  // Teachers already told about a vacancy (approved before, then suspended) are not told twice.
+  for (const v of open) {
+    if (!get("SELECT 1 FROM notifications WHERE type = 'new_vacancy' AND vacancy_id = ?", v.id)) announce(v, fresh);
+  }
+  const what = org.role === 'school' ? 'Your school is approved. Your vacancies are now visible to teachers.' : 'Your college is approved. You can now apply for jobs on behalf of your students.';
+  notify(org.user_id, { type: 'approval', title: what });
+  sendMail(org.email || org.login_email, `${org.name} is approved on TeachConnect`, what);
+  res.json(fresh);
+}));
+
+admin.post('/organizations/:id/reject', wrap((req, res) => {
+  const org = reviewTarget(req.params.id);
+  const note = str(req.body.note, 1000);
+  run("UPDATE orgs SET approval_status = 'rejected', approval_note = ?, reviewed_at = ? WHERE user_id = ?", note, now(), org.user_id);
+  const title = org.approval_status === 'approved'
+    ? `Approval for ${org.name} was withdrawn. It is no longer visible to ${org.role === 'school' ? 'teachers' : 'schools'}.`
+    : `${org.name} was not approved.`;
+  const body = note ? `Reason: ${note}` : 'Please check your profile details and ask for another review.';
+  notify(org.user_id, { type: 'approval', title, body });
+  sendMail(org.email || org.login_email, title, body);
+  res.json(get('SELECT * FROM orgs WHERE user_id = ?', org.user_id));
+}));
+
+api.use('/admin', admin);
 
 // ---------- everything below needs a login ----------
 api.use(requireAuth);
@@ -220,7 +292,7 @@ api.put('/profile', wrap((req, res) => {
 const manager = requireRole('agency', 'college');
 
 api.get('/teachers', manager, wrap((req, res) => {
-  const openVacancies = all(`${VACANCY_SELECT} WHERE ${OPEN}`);
+  const openVacancies = all(`${VACANCY_SELECT} WHERE ${LIVE}`);
   res.json(myTeachers(req.user).map((t) => ({
     ...t,
     eligible_count: openVacancies.filter((v) => eligibility(t, v).eligible).length,
@@ -250,13 +322,24 @@ api.delete('/teachers/:id', manager, wrap((req, res) => {
   res.json({ ok: true });
 }));
 
+const isApproved = (user) => get('SELECT approval_status FROM orgs WHERE user_id = ?', user.id)?.approval_status === 'approved';
+
+// A school or college that was not approved can ask for another review.
+api.post('/approval/resubmit', requireRole(...NEEDS_APPROVAL), wrap((req, res) => {
+  const org = get('SELECT * FROM orgs WHERE user_id = ?', req.user.id);
+  if (org.approval_status !== 'rejected') fail(409, 'Your account is not waiting for a new review.');
+  run("UPDATE orgs SET approval_status = 'pending' WHERE user_id = ?", req.user.id);
+  sendMail(process.env.ADMIN_EMAIL, `Review requested again: ${org.name}`, `${org.name} updated its details and asked for another review.`);
+  res.json(get('SELECT * FROM orgs WHERE user_id = ?', req.user.id));
+}));
+
 // ---------- vacancies: job seekers' side ----------
 const seeker = requireRole('teacher', 'agency', 'college');
 
 // Search. Optional teacher_id (agency/college) adds eligibility + distance for that teacher.
 api.get('/vacancies', seeker, wrap((req, res) => {
   const { user } = req;
-  const where = [OPEN], params = [];
+  const where = [LIVE], params = [];
   const like = (v) => `%${v.replace(/[%_]/g, '')}%`;
   const q = str(req.query.q, 100), subject = str(req.query.subject, 60), location = str(req.query.location, 100);
   if (q) {
@@ -294,6 +377,11 @@ api.get('/vacancies/:id', wrap((req, res) => {
     if (v.school_id !== user.id) fail(404, 'Vacancy not found.');
     return res.json(v);
   }
+  // A school that is not approved is not online. Past applicants may still open it.
+  const appliedBefore = () => myTeachers(user).some((t) => get('SELECT 1 FROM applications WHERE vacancy_id = ? AND teacher_id = ?', v.id, t.id));
+  if (get('SELECT approval_status FROM orgs WHERE user_id = ?', v.school_id).approval_status !== 'approved' && !appliedBefore()) {
+    fail(404, 'Vacancy not found.');
+  }
   const mine = myTeachers(user);
   if (user.role === 'teacher') {
     const out = decorate(v, mine[0]);
@@ -325,7 +413,8 @@ function createVacancy(user, data, positionId = null) {
     `INSERT INTO vacancies (school_id, ${VACANCY_COLS.join(', ')}, created_at, verified_at, position_id) VALUES (?, ${VACANCY_COLS.map(() => '?').join(', ')}, ?, ?, ?)`,
     user.id, ...VACANCY_COLS.map((c) => data[c]), t, t, positionId);
   const vacancy = get('SELECT * FROM vacancies WHERE id = ?', id);
-  announce(vacancy, org);
+  // Teachers hear about it now, or when the school is approved.
+  if (org.approval_status === 'approved') announce(vacancy, org);
   return vacancy;
 }
 
@@ -489,8 +578,11 @@ api.post('/positions/:id/vacancy', school, wrap((req, res) => {
 
 // ---------- applications ----------
 api.post('/vacancies/:id/apply', seeker, wrap((req, res) => {
-  const v = get(`SELECT v.* FROM vacancies v WHERE v.id = ? AND ${OPEN}`, req.params.id);
+  const v = get(`SELECT v.* FROM vacancies v JOIN orgs o ON o.user_id = v.school_id WHERE v.id = ? AND ${LIVE}`, req.params.id);
   if (!v) fail(404, 'This vacancy is no longer open.');
+  if (req.user.role === 'college' && !isApproved(req.user)) {
+    fail(403, 'Your college is waiting for approval. You can apply on behalf of your students once an administrator approves it.');
+  }
   const t = teacherFor(req.user, req.body.teacher_id);
   if (!t.mobile || !t.qualifications.length) {
     fail(400, 'Please add a mobile number and educational qualifications to the profile before applying.');

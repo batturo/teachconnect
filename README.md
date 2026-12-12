@@ -19,6 +19,8 @@ Four account types: **Teacher**, **School**, **Work Agency**, **College**.
 | Search | Keyword, subject, city/area, minimum salary, "only eligible" filter, distance from the teacher's GPS pin |
 | Apply / interview | Teachers apply; schools view full applicant profiles, shortlist, select, reject, schedule or reschedule interviews |
 | Our Faculty (schools) | Every teaching position at the school with its requirements, and who holds it. Add several identical positions at once and enter current staff. Hiring an applicant puts them in a position; removing a teacher re-posts the vacancy with the same requirements in one step (`/positions` routes in `server/src/app.js`) |
+| Approval | New schools and colleges can sign up, fill in their profile, post vacancies, set up Our Faculty and add students straight away, but nothing of theirs is online until an administrator approves them: their vacancies don't appear in search, dashboards or Updates, and a college can't apply for jobs. On approval their open vacancies go live and eligible teachers are told. The administrator can also decline with a reason or withdraw approval later; the organisation sees the reason and can ask for another review. Agencies need no approval. |
+| Administrator | Logs in on the normal login page with `ADMIN_EMAIL` / `ADMIN_PASSWORD` and gets the Approvals page (`/admin` routes in `server/src/app.js`) |
 | 30-day check | 30 days after listing the school is asked "still available?" (Updates + email). No answer within 5 days moves it to **Outdated**; the school can re-list it (`server/src/lifecycle.js`) |
 
 ## Run it
@@ -51,12 +53,14 @@ Server environment variables:
 | `DB_PATH` | SQLite file, default `server/data/teachconnect.db` |
 | `SMTP_URL`, `MAIL_FROM` | Enables email for reminders and interview invitations; without it mail is only logged |
 | `REMINDER_AFTER_DAYS`, `REMINDER_GRACE_DAYS` | Default 30 and 5 |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | The administrator who approves schools and colleges. Without both there is no administrator, and new schools and colleges stay waiting. New-signup alerts are emailed to `ADMIN_EMAIL` when `SMTP_URL` is set |
 
 ### Netlify (demo hosting)
 
 The repo is ready for Netlify: `netlify.toml` builds the website and `netlify/functions/api.mjs` runs
-the API as a function. Import the repo in Netlify and it deploys on every push; no settings or
-environment variables are needed. The database file is kept in Netlify Blobs and starts with the demo
+the API as a function. Import the repo in Netlify and it deploys on every push. Set `ADMIN_EMAIL` and
+`ADMIN_PASSWORD` under Project configuration → Environment variables (scope: Functions) so someone can
+approve new schools and colleges; nothing else is needed. The database file is kept in Netlify Blobs and starts with the demo
 accounts above (`server/src/serverless.js`). This is fine for trying the portal out, but simultaneous
 writes can overwrite each other, so use a host with a persistent disk for real traffic.
 

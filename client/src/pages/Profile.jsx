@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, useSession, ROLE_LABEL } from '../api.js';
+import { api, useSession, ROLE_LABEL, ADMIN_LABEL } from '../api.js';
 import { Field, Input, Alert, PageHead, useAction } from '../components/ui.jsx';
 import TeacherForm from '../components/TeacherForm.jsx';
 import LocationField from '../components/LocationField.jsx';
@@ -43,6 +43,15 @@ function OrgForm() {
 export default function Profile() {
   const { me, refresh, signOut } = useSession();
   const save = async (body) => { await api('/profile', { method: 'PUT', body }); await refresh(); };
+  if (me.user.role === 'admin') {
+    return (
+      <div className="narrow stack">
+        <PageHead title="Account" sub={`${ADMIN_LABEL} · ${me.user.email}`}
+          action={<button className="btn btn-outline btn-sm" onClick={signOut}>Log out</button>} />
+        <p className="muted">The administrator account is set in the server settings (ADMIN_EMAIL and ADMIN_PASSWORD).</p>
+      </div>
+    );
+  }
   return (
     <div className="narrow stack">
       <PageHead title="Profile" sub={`${ROLE_LABEL[me.user.role]} account · ${me.user.email}`}

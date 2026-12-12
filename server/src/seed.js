@@ -48,6 +48,9 @@ export async function seedDemo(base) {
   });
 
   const school = await register('school', 'school@demo.com', 'Green Valley Public School');
+  // Demo organisations start approved (a real one waits for the administrator).
+  const { run } = await import('./db.js');
+  run("UPDATE orgs SET approval_status = 'approved'");
   await call('PUT', '/profile', school, {
     name: 'Green Valley Public School', address: 'Bypass Road, Bicholi Mardana, Indore, Madhya Pradesh 452016', lat: 22.7106, lng: 75.9273,
     mobile: '0731 255 0000', website: 'www.greenvalley.example', email: 'school@demo.com', affiliation_body: 'CBSE', affiliation_no: '1030456',

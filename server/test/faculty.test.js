@@ -38,6 +38,8 @@ test('setup', async () => {
   school = await register('school', 'school@example.com', 'Green Valley');
   teacher = await register('teacher', 'kiran@example.com', 'Kiran Rao');
   agency = await register('agency', 'agency@example.com', 'EduStaff');
+  // Approval is covered in approval.test.js; here the school is simply approved.
+  (await import('../src/db.js')).run("UPDATE orgs SET approval_status = 'approved'");
   await call('PUT', '/profile', teacher, physicsTeacher);
   managedId = (await call('POST', '/teachers', agency, { ...physicsTeacher, name: 'Anil Das' })).body.id;
 });

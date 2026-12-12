@@ -27,7 +27,11 @@ CREATE TABLE IF NOT EXISTS orgs (
   website TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL DEFAULT '',
   affiliation_body TEXT NOT NULL DEFAULT '',  -- board (school) or university (college)
-  affiliation_no TEXT NOT NULL DEFAULT ''
+  affiliation_no TEXT NOT NULL DEFAULT '',
+  -- Schools and colleges stay offline until an administrator approves them.
+  approval_status TEXT NOT NULL DEFAULT 'approved' CHECK (approval_status IN ('pending','approved','rejected')),
+  approval_note TEXT NOT NULL DEFAULT '',     -- reason given when not approved
+  reviewed_at TEXT
 );
 
 -- A teacher either owns the profile (user_id) or is managed by an agency/college (managed_by).
@@ -149,6 +153,14 @@ function migrate() {
     db.exec('ALTER TABLE vacancies ADD COLUMN position_id INTEGER REFERENCES positions(id) ON DELETE SET NULL');
   }
   db.exec('CREATE INDEX IF NOT EXISTS vacancies_position ON vacancies(position_id)');
+  // Organisations that existed before approvals were introduced stay online.
+  const orgCols = db.prepare('PRAGMA table_info(orgs)').all().map((c) => c.name);
+  if (!orgCols.includes('approval_status')) {
+    db.exec(`ALTER TABLE orgs ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved'
+      CHECK (approval_status IN ('pending','approved','rejected'))`);
+    db.exec("ALTER TABLE orgs ADD COLUMN approval_note TEXT NOT NULL DEFAULT ''");
+    db.exec('ALTER TABLE orgs ADD COLUMN reviewed_at TEXT');
+  }
 }
 export const closeDb = () => db.close();
 openDb();
