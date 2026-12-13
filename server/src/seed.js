@@ -13,7 +13,12 @@ export async function seedDemo(base) {
     if (!res.ok) throw new Error(`${method} ${path}: ${data.error}`);
     return data;
   }
-  const register = async (role, email, name) => (await call('POST', '/auth/register', null, { role, email, name, password: 'password123' })).token;
+  // Demo accounts skip the sign-up codes: they are created directly, already verified.
+  const { createAccount } = await import('./app.js');
+  const { hashPassword, signToken } = await import('./auth.js');
+  const mobiles = { teacher: '+919876543210', agency: '+917314001000', college: '+917312559000', school: '+917312550000' };
+  const register = async (role, email, name) =>
+    signToken(createAccount({ role, name, email, mobile: mobiles[role], password_hash: hashPassword('password123') }));
 
   const teacher = await register('teacher', 'teacher@demo.com', 'Asha Verma');
   await call('PUT', '/profile', teacher, {

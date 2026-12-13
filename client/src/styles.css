@@ -250,3 +250,10 @@ input[type='checkbox'] { width: 20px; min-height: 20px; height: 20px; accent-col
 /* ---------- approvals ---------- */
 .approval-banner { align-items: flex-start; }
 .org-card { display: flex; flex-direction: column; gap: 12px; }
+
+/* ---------- sign-up codes ---------- */
+.code-input { font-size: 1.4rem; letter-spacing: 0.4em; font-variant-numeric: tabular-nums; text-align: center; }
+.demo-code { font-size: 0.85rem; background: var(--warn-soft); color: #5c3c00; border-radius: 8px; padding: 6px 10px; }
+.resend { align-self: flex-start; }
+.link-button { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+.code-input::placeholder { letter-spacing: normal; font-size: 1rem; }

@@ -14,8 +14,38 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL CHECK (role IN ('teacher','school','agency','college')),
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  mobile TEXT NOT NULL DEFAULT '',        -- verified at sign-up, E.164
+  email_verified_at TEXT,
+  phone_verified_at TEXT
+);
+
+-- Sign-ups waiting for their email and SMS codes. The account is created only after both match.
+CREATE TABLE IF NOT EXISTS signups (
+  id TEXT PRIMARY KEY,
+  role TEXT NOT NULL,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  mobile TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  email_code_hash TEXT NOT NULL,
+  sms_code_hash TEXT NOT NULL,
+  email_sends INTEGER NOT NULL DEFAULT 1,
+  sms_sends INTEGER NOT NULL DEFAULT 1,
+  email_sent_at TEXT NOT NULL,
+  sms_sent_at TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS signups_email ON signups(email);
+
+-- Every code sent, to cap how many one email address or phone number receives per hour.
+CREATE TABLE IF NOT EXISTS otp_sends (
+  target TEXT NOT NULL,
+  sent_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS otp_sends_target ON otp_sends(target, sent_at);
 
 -- Profile for schools, agencies and colleges.
 CREATE TABLE IF NOT EXISTS orgs (
@@ -160,6 +190,12 @@ function migrate() {
       CHECK (approval_status IN ('pending','approved','rejected'))`);
     db.exec("ALTER TABLE orgs ADD COLUMN approval_note TEXT NOT NULL DEFAULT ''");
     db.exec('ALTER TABLE orgs ADD COLUMN reviewed_at TEXT');
+  }
+  const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  if (!userCols.includes('mobile')) {
+    db.exec("ALTER TABLE users ADD COLUMN mobile TEXT NOT NULL DEFAULT ''");
+    db.exec('ALTER TABLE users ADD COLUMN email_verified_at TEXT');
+    db.exec('ALTER TABLE users ADD COLUMN phone_verified_at TEXT');
   }
 }
 export const closeDb = () => db.close();

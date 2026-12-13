@@ -21,8 +21,13 @@ async function call(method, path, token, body) {
   });
   return { status: res.status, body: await res.json() };
 }
-const register = async (role, email, name) =>
-  (await call('POST', '/auth/register', null, { role, email, name, password: 'password123' })).body.token;
+let phoneSeq = 0;
+const register = async (role, email, name) => {
+  const start = (await call('POST', '/auth/signup/start', null,
+    { role, email, name, mobile: `98${String(10000000 + ++phoneSeq)}`, password: 'password123' })).body;
+  return (await call('POST', '/auth/signup/verify', null,
+    { signup_id: start.signup_id, email_code: start.demo.email, sms_code: start.demo.sms })).body.token;
+};
 const me = async (token) => (await call('GET', '/me', token)).body;
 const updates = async (token) => (await call('GET', '/notifications', token)).body;
 

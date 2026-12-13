@@ -9,6 +9,8 @@ import {
 } from './auth.js';
 import { eligibility, experienceYears, distanceKm } from './matching.js';
 import { sendMail } from './mailer.js';
+import * as otp from './otp.js';
+import { randomBytes } from 'node:crypto';
 import {
   ROLES, ORG_ROLES, LEVELS, TEACHING_QUALS, SUBJECTS, APPLICATION_STATUSES, INTERVIEW_MODES,
 } from './constants.js';
@@ -151,7 +153,9 @@ function decorate(v, teacher) {
   return out;
 }
 
-const wrap = (fn) => (req, res, next) => { try { fn(req, res); } catch (e) { next(e); } };
+const wrap = (fn) => (req, res, next) => {
+  try { const r = fn(req, res); if (r && typeof r.catch === 'function') r.catch(next); } catch (e) { next(e); }
+};
 const api = express.Router();
 
 // ---------- public ----------
@@ -160,33 +164,121 @@ api.get('/meta', (req, res) => res.json({
   applicationStatuses: APPLICATION_STATUSES, interviewModes: INTERVIEW_MODES,
 }));
 
-api.post('/auth/register', rateLimit(20, 15 * 60 * 1000), wrap((req, res) => {
+// ---------- sign-up with email + SMS codes ----------
+// Step 1 checks the details and sends both codes; step 2 creates the account once both codes match.
+// Teachers added by an agency or college are not accounts and need no codes.
+export function createAccount({ role, name, email, mobile, password_hash, verified = true }) {
+  db.exec('BEGIN');
+  try {
+    const at = now();
+    const { lastInsertRowid } = run(
+      'INSERT INTO users (role, email, password_hash, created_at, mobile, email_verified_at, phone_verified_at) VALUES (?,?,?,?,?,?,?)',
+      role, email, password_hash, at, mobile, verified ? at : null, verified ? at : null);
+    const id = Number(lastInsertRowid);
+    if (role === 'teacher') {
+      run('INSERT INTO teachers (user_id, name, email, mobile, created_at, updated_at) VALUES (?,?,?,?,?,?)', id, name, email, mobile, at, at);
+    } else {
+      run('INSERT INTO orgs (user_id, name, email, mobile, approval_status) VALUES (?,?,?,?,?)',
+        id, name, email, mobile, NEEDS_APPROVAL.includes(role) ? 'pending' : 'approved');
+    }
+    db.exec('COMMIT');
+    if (NEEDS_APPROVAL.includes(role)) {
+      sendMail(process.env.ADMIN_EMAIL, `New ${role} waiting for approval: ${name}`,
+        `${name} (${email}, ${mobile}) registered as a ${role}. Review it in the administrator area.`);
+    }
+    return { id, role };
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
+const hourAgo = () => new Date(Date.now() - 60 * 60 * 1000).toISOString();
+function checkHourlyCap(...targets) {
+  run('DELETE FROM otp_sends WHERE sent_at < ?', hourAgo());
+  for (const t of targets) {
+    if (get('SELECT COUNT(*) AS n FROM otp_sends WHERE target = ? AND sent_at >= ?', t, hourAgo()).n >= otp.HOURLY_CAP) {
+      fail(429, 'Too many codes were sent to this email ID or mobile number. Please try again in an hour.');
+    }
+  }
+}
+const recordSend = (target) => run('INSERT INTO otp_sends (target, sent_at) VALUES (?,?)', target, now());
+const liveSignup = (id) => {
+  const s = get('SELECT * FROM signups WHERE id = ?', str(id, 64));
+  if (!s || s.expires_at < now()) fail(410, 'This sign-up has expired. Please start again.');
+  return s;
+};
+const demoOf = (email, sms) => {
+  const demo = {};
+  if (email.demo) demo.email = email.demo;
+  if (sms.demo) demo.sms = sms.demo;
+  return demo;
+};
+
+api.post('/auth/signup/start', rateLimit(20, 15 * 60 * 1000), wrap(async (req, res) => {
   const role = str(req.body.role, 20), email = str(req.body.email, 200).toLowerCase();
   const password = typeof req.body.password === 'string' ? req.body.password : '';
   const name = str(req.body.name, 120);
+  const mobile = otp.normalizePhone(req.body.mobile);
   if (!ROLES.includes(role)) fail(400, 'Please choose an account type.');
-  if (!EMAIL_RE.test(email)) fail(400, 'Please enter a valid email ID.');
-  if (password.length < 8) fail(400, 'Password must be at least 8 characters.');
   if (!name) fail(400, 'Name is required.');
+  if (!EMAIL_RE.test(email)) fail(400, 'Please enter a valid email ID.');
+  if (!mobile) fail(400, 'Please enter a valid mobile number, e.g. 98765 43210 or +91 98765 43210.');
+  if (password.length < 8) fail(400, 'Password must be at least 8 characters.');
   if (get('SELECT 1 FROM users WHERE email = ?', email)) fail(409, 'An account with this email already exists.');
+  checkHourlyCap(email, mobile);
 
-  db.exec('BEGIN');
-  try {
-    const { lastInsertRowid: id } = run(
-      'INSERT INTO users (role, email, password_hash, created_at) VALUES (?,?,?,?)', role, email, hashPassword(password), now());
-    if (role === 'teacher') {
-      run('INSERT INTO teachers (user_id, name, email, created_at, updated_at) VALUES (?,?,?,?,?)', id, name, email, now(), now());
-    } else {
-      run('INSERT INTO orgs (user_id, name, email, approval_status) VALUES (?,?,?,?)',
-        id, name, email, NEEDS_APPROVAL.includes(role) ? 'pending' : 'approved');
-      if (NEEDS_APPROVAL.includes(role)) {
-        sendMail(process.env.ADMIN_EMAIL, `New ${role} waiting for approval: ${name}`,
-          `${name} (${email}) registered as a ${role}. Review it in the administrator area.`);
-      }
+  const id = randomBytes(16).toString('hex');
+  const emailCode = otp.newCode(), smsCode = otp.newCode();
+  // Send first, store after: nothing is kept for a sign-up whose codes could not be delivered.
+  const [sentEmail, sentSms] = await Promise.all([otp.sendEmailCode(email, emailCode), otp.sendSmsCode(mobile, smsCode)]);
+  const at = now();
+  run('DELETE FROM signups WHERE email = ? OR expires_at < ?', email, at);
+  run(`INSERT INTO signups (id, role, name, email, mobile, password_hash, email_code_hash, sms_code_hash,
+         email_sent_at, sms_sent_at, expires_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, role, name, email, mobile, hashPassword(password), otp.hashCode(id, emailCode), otp.hashCode(id, smsCode),
+    at, at, new Date(Date.now() + otp.CODE_TTL_MS).toISOString(), at);
+  recordSend(email); recordSend(mobile);
+  res.status(201).json({
+    signup_id: id, email: otp.maskEmail(email), mobile: otp.maskPhone(mobile),
+    resend_after: otp.RESEND_AFTER_MS / 1000, demo: demoOf(sentEmail, sentSms),
+  });
+}));
+
+api.post('/auth/signup/resend', rateLimit(30, 15 * 60 * 1000), wrap(async (req, res) => {
+  const s = liveSignup(req.body.signup_id);
+  const channel = req.body.channel === 'sms' ? 'sms' : 'email';
+  const target = channel === 'sms' ? s.mobile : s.email;
+  const wait = Date.parse(s[`${channel}_sent_at`]) + otp.RESEND_AFTER_MS - Date.now();
+  if (wait > 0) fail(429, `Please wait ${Math.ceil(wait / 1000)} seconds before asking for another code.`);
+  if (s[`${channel}_sends`] >= otp.MAX_SENDS) fail(429, 'No more codes can be sent for this sign-up. Please start again later.');
+  checkHourlyCap(target);
+  const code = otp.newCode();
+  const sent = channel === 'sms' ? await otp.sendSmsCode(target, code) : await otp.sendEmailCode(target, code);
+  run(`UPDATE signups SET ${channel}_code_hash = ?, ${channel}_sends = ${channel}_sends + 1, ${channel}_sent_at = ?, expires_at = ? WHERE id = ?`,
+    otp.hashCode(s.id, code), now(), new Date(Date.now() + otp.CODE_TTL_MS).toISOString(), s.id);
+  recordSend(target);
+  res.json({ resend_after: otp.RESEND_AFTER_MS / 1000, demo: demoOf(channel === 'email' ? sent : {}, channel === 'sms' ? sent : {}) });
+}));
+
+api.post('/auth/signup/verify', rateLimit(30, 15 * 60 * 1000), wrap((req, res) => {
+  const s = liveSignup(req.body.signup_id);
+  const emailOk = otp.codeMatches(s.id, req.body.email_code, s.email_code_hash);
+  const smsOk = otp.codeMatches(s.id, req.body.sms_code, s.sms_code_hash);
+  if (!emailOk || !smsOk) {
+    // Counted even though the request fails, so the serverless adapter must save it (x-db-write).
+    res.set('x-db-write', '1');
+    const attempts = s.attempts + 1;
+    if (attempts >= otp.MAX_ATTEMPTS) {
+      run('DELETE FROM signups WHERE id = ?', s.id);
+      fail(410, 'Too many wrong codes. Please start the sign-up again.');
     }
-    db.exec('COMMIT');
-    res.status(201).json({ token: signToken({ id: Number(id), role }) });
-  } catch (e) { db.exec('ROLLBACK'); throw e; }
+    run('UPDATE signups SET attempts = ? WHERE id = ?', attempts, s.id);
+    const which = !emailOk && !smsOk ? 'Both codes are' : !emailOk ? 'The email code is' : 'The SMS code is';
+    const left = otp.MAX_ATTEMPTS - attempts;
+    fail(400, `${which} not correct. ${left} ${left === 1 ? 'try' : 'tries'} left.`);
+  }
+  run('DELETE FROM signups WHERE id = ?', s.id);
+  if (get('SELECT 1 FROM users WHERE email = ?', s.email)) fail(409, 'An account with this email already exists.');
+  const user = createAccount(s);
+  res.status(201).json({ token: signToken(user) });
 }));
 
 api.post('/auth/login', rateLimit(20, 15 * 60 * 1000), wrap((req, res) => {

@@ -2,6 +2,16 @@
 // to send real mail; otherwise messages are only written to the server log.
 let transport;
 
+// Sends or throws. Used where the caller must know the mail went out (sign-up codes).
+export async function deliverMail(to, subject, text) {
+  if (!transport) {
+    const { default: nodemailer } = await import('nodemailer');
+    transport = nodemailer.createTransport(process.env.SMTP_URL);
+  }
+  await transport.sendMail({ from: process.env.MAIL_FROM || 'no-reply@teachconnect.local', to, subject, text });
+}
+
+// Best effort: never throws.
 export async function sendMail(to, subject, text) {
   if (!to) return;
   if (!process.env.SMTP_URL) {
@@ -9,11 +19,7 @@ export async function sendMail(to, subject, text) {
     return;
   }
   try {
-    if (!transport) {
-      const { default: nodemailer } = await import('nodemailer');
-      transport = nodemailer.createTransport(process.env.SMTP_URL);
-    }
-    await transport.sendMail({ from: process.env.MAIL_FROM || 'no-reply@teachconnect.local', to, subject, text });
+    await deliverMail(to, subject, text);
   } catch (err) {
     console.error('Failed to send mail:', err.message);
   }

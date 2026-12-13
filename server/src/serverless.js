@@ -74,7 +74,8 @@ export function createHandler(store, { dbFile = '/tmp/teachconnect.db', seed = t
       method: request.method, headers, body: write ? await request.arrayBuffer() : undefined,
     });
     const body = await res.arrayBuffer();
-    if (write && res.ok) await save();
+    // x-db-write: a refused request that still changed data (a wrong sign-up code is counted).
+    if (write && (res.ok || res.headers.get('x-db-write'))) await save();
     return new Response(body, {
       status: res.status,
       headers: { 'content-type': res.headers.get('content-type') || 'application/json', 'cache-control': 'no-store' },

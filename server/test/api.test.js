@@ -20,8 +20,13 @@ async function call(method, path, token, body) {
   });
   return { status: res.status, body: await res.json() };
 }
-const register = async (role, email, name) =>
-  (await call('POST', '/auth/register', null, { role, email, name, password: 'password123' })).body.token;
+let phoneSeq = 0;
+const register = async (role, email, name) => {
+  const start = (await call('POST', '/auth/signup/start', null,
+    { role, email, name, mobile: `98${String(10000000 + ++phoneSeq)}`, password: 'password123' })).body;
+  return (await call('POST', '/auth/signup/verify', null,
+    { signup_id: start.signup_id, email_code: start.demo.email, sms_code: start.demo.sms })).body.token;
+};
 
 const mathsTeacher = {
   name: 'Asha Verma', father_name: 'R. Verma', mother_name: 'S. Verma', mobile: '9876543210',
@@ -50,7 +55,7 @@ test('registration, login and profiles', async () => {
   (await import('../src/db.js')).run("UPDATE orgs SET approval_status = 'approved'");
   assert.ok(school && teacher && fresher && agency);
 
-  assert.equal((await call('POST', '/auth/register', null, { role: 'school', email: 'school@example.com', name: 'x', password: 'password123' })).status, 409);
+  assert.equal((await call('POST', '/auth/signup/start', null, { role: 'school', email: 'school@example.com', name: 'x', mobile: '9876543210', password: 'password123' })).status, 409);
   assert.equal((await call('POST', '/auth/login', null, { email: 'asha@example.com', password: 'wrong' })).status, 401);
   assert.equal((await call('POST', '/auth/login', null, { email: 'asha@example.com', password: 'password123' })).status, 200);
   assert.equal((await call('GET', '/me')).status, 401);
