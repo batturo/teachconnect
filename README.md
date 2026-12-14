@@ -81,6 +81,9 @@ shown on the sign-up screen with a notice, so sign-up keeps working.
     `SMS_PROVIDER=webhook`, `SMS_WEBHOOK_URL`, optional `SMS_WEBHOOK_TOKEN`. It receives
     `POST {"to": "+919876543210", "message": "..."}`.
 
+Check the settings by sending yourself one real code (with the same environment variables set):
+`cd server && npm run test-sms -- +919876543210 you@example.com` (the email is optional).
+
 ### Netlify (demo hosting)
 
 The repo is ready for Netlify: `netlify.toml` builds the website and `netlify/functions/api.mjs` runs
