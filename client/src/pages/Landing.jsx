@@ -19,6 +19,7 @@ export default function Landing() {
       <header className="landing-bar">
         <Logo />
         <div className="actions">
+          <Link className="btn btn-ghost" to="/jobs">Find jobs</Link>
           <Link className="btn btn-ghost" to="/login">Log in</Link>
           <Link className="btn btn-accent" to="/register">Sign up</Link>
         </div>
@@ -30,8 +31,9 @@ export default function Landing() {
           <h1>Teaching jobs,<br />matched to you.</h1>
           <p className="lead">TeachConnect connects qualified teachers with schools that are hiring. No endless scrolling: you see the vacancies you are eligible for.</p>
           <div className="actions">
-            <Link className="btn btn-accent btn-lg" to="/register?role=teacher">I'm a teacher</Link>
-            <Link className="btn btn-light btn-lg" to="/register?role=school">I'm hiring for a school</Link>
+            <Link className="btn btn-accent btn-lg" to="/jobs">Browse teaching jobs</Link>
+            <Link className="btn btn-light btn-lg" to="/register?role=teacher&alerts=1">Get job alerts</Link>
+            <Link className="btn btn-ghost btn-lg hero-link" to="/register?role=school">I'm hiring for a school →</Link>
           </div>
         </div>
       </section>

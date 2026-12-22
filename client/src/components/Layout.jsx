@@ -56,6 +56,24 @@ function ApprovalBanner() {
   );
 }
 
+// For visitors who are not logged in: browse jobs, then log in or sign up.
+export function PublicLayout() {
+  const items = [['/jobs', 'Search jobs', 'search'], ['/login', 'Log in', 'user'], ['/register?role=teacher', 'Sign up', 'plus']];
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <Link to="/" className="plain"><Logo /></Link>
+        <nav className="nav" aria-label="Main">
+          {items.map(([to, label, icon]) => (
+            <NavLink key={to} to={to}><span className="nav-icon"><Icon name={icon} /></span><span>{label}</span></NavLink>
+          ))}
+        </nav>
+      </header>
+      <main className="content"><Outlet /></main>
+    </div>
+  );
+}
+
 export const Logo = () => (
   <span className="logo"><img src="/icon.svg" alt="" width="28" height="28" />TeachConnect</span>
 );

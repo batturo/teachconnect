@@ -24,7 +24,7 @@ export function requireAuth(req, res, next) {
   const token = (req.headers.authorization || '').replace(/^Bearer /, '');
   try {
     const payload = jwt.verify(token, SECRET);
-    const user = get('SELECT id, role, email FROM users WHERE id = ?', payload.sub);
+    const user = get('SELECT id, role, email, email_alerts FROM users WHERE id = ?', payload.sub);
     // The role must match too, so an administrator token can never act as a user.
     if (!user || user.role !== payload.role) throw new Error('unknown user');
     req.user = user;

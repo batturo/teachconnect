@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
 import { api, getToken, setToken, tokenRole, Session } from './api.js';
-import Layout from './components/Layout.jsx';
+import Layout, { PublicLayout } from './components/Layout.jsx';
 import Landing from './pages/Landing.jsx';
 import { Login, Register } from './pages/Auth.jsx';
 import TeacherHome from './pages/TeacherHome.jsx';
@@ -18,6 +18,13 @@ import VacancyManage from './pages/VacancyManage.jsx';
 import Faculty from './pages/Faculty.jsx';
 import PositionForm from './pages/PositionForm.jsx';
 import AdminHome from './pages/AdminHome.jsx';
+
+// After logging in or signing up, go back to the page that sent the visitor (e.g. a job), else home.
+function AfterAuth() {
+  const [params] = useSearchParams();
+  const next = params.get('next');
+  return <Navigate to={next && next.startsWith('/') && !next.startsWith('//') ? next : '/home'} replace />;
+}
 
 const HOME = { teacher: TeacherHome, school: SchoolHome, agency: ManagerHome, college: ManagerHome, admin: AdminHome };
 
@@ -54,8 +61,8 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/" element={me ? <Navigate to="/home" replace /> : <Landing />} />
-          <Route path="/login" element={me ? <Navigate to="/home" replace /> : <Login />} />
-          <Route path="/register" element={me ? <Navigate to="/home" replace /> : <Register />} />
+          <Route path="/login" element={me ? <AfterAuth /> : <Login />} />
+          <Route path="/register" element={me ? <AfterAuth /> : <Register />} />
           {me ? (
             <Route element={<Layout />}>
               <Route path="/home" element={<Home />} />
@@ -81,7 +88,14 @@ export default function App() {
               <Route path="*" element={<Navigate to="/home" replace />} />
             </Route>
           ) : (
-            <Route path="*" element={<Navigate to="/login" replace />} />
+            <>
+              {/* Anyone can browse and search jobs; applying needs an account. */}
+              <Route element={<PublicLayout />}>
+                <Route path="/jobs" element={<Jobs />} />
+                <Route path="/jobs/:id" element={<JobDetail />} />
+              </Route>
+              <Route path="*" element={<Navigate to="/login" replace />} />
+            </>
           )}
         </Routes>
       </BrowserRouter>

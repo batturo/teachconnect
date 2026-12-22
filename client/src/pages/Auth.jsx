@@ -26,7 +26,7 @@ export function Login() {
     run(async () => signIn((await api('/auth/login', { method: 'POST', body: form[0] })).token));
   };
   return (
-    <AuthShell title="Log in" footer={<>New here? <Link to="/register">Create an account</Link></>}>
+    <AuthShell title="Log in" footer={<>New here? <Link to="/register">Create an account</Link> · <Link to="/jobs">Browse jobs</Link></>}>
       <form onSubmit={submit} className="stack">
         <Field label="Email ID"><Input form={form} name="email" type="email" required autoComplete="email" /></Field>
         <Field label="Password"><Input form={form} name="password" type="password" required autoComplete="current-password" /></Field>
@@ -41,13 +41,13 @@ const NAME_LABEL = { teacher: 'Your full name', school: 'School name', agency: '
 
 export function Register() {
   const [params] = useSearchParams();
-  const form = useState({ role: ROLE_LABEL[params.get('role')] ? params.get('role') : 'teacher', name: '', email: '', mobile: '', password: '' });
+  const form = useState({ role: ROLE_LABEL[params.get('role')] ? params.get('role') : 'teacher', name: '', email: '', mobile: '', password: '', email_alerts: params.get('alerts') === '1' });
   const [value, setValue] = form;
   const [pending, setPending] = useState(null); // the sign-up waiting for its codes
   const { busy, error, run } = useAction();
   const submit = (e) => {
     e.preventDefault();
-    run(async () => setPending(await api('/auth/signup/start', { method: 'POST', body: value })));
+    run(async () => setPending(await api('/auth/signup/start', { method: 'POST', body: { ...value, email_alerts: value.role === 'teacher' && value.email_alerts } })));
   };
   if (pending) return <VerifyCodes pending={pending} setPending={setPending} role={value.role} onBack={() => setPending(null)} />;
   return (
@@ -70,6 +70,12 @@ export function Register() {
         <Field label="Password" hint="At least 8 characters">
           <Input form={form} name="password" type="password" required minLength={8} autoComplete="new-password" />
         </Field>
+        {value.role === 'teacher' && (
+          <label className="check">
+            <input type="checkbox" checked={value.email_alerts} onChange={(e) => setValue({ ...value, email_alerts: e.target.checked })} />
+            Email me new jobs that match my qualifications (you can turn this off any time in Updates)
+          </label>
+        )}
         {(value.role === 'school' || value.role === 'college') && (
           <p className="small muted">New {value.role === 'school' ? 'schools' : 'colleges'} are checked by an administrator before their {value.role === 'school' ? 'vacancies are shown to teachers' : 'applications are accepted'}. You can set everything up meanwhile.</p>
         )}

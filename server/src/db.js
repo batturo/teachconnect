@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TEXT NOT NULL,
   mobile TEXT NOT NULL DEFAULT '',        -- verified at sign-up, E.164
   email_verified_at TEXT,
-  phone_verified_at TEXT
+  phone_verified_at TEXT,
+  email_alerts INTEGER NOT NULL DEFAULT 0   -- teachers: email me new vacancies I'm eligible for
 );
 
 -- Sign-ups waiting for their email and SMS codes. The account is created only after both match.
@@ -28,6 +29,7 @@ CREATE TABLE IF NOT EXISTS signups (
   email TEXT NOT NULL,
   mobile TEXT NOT NULL,
   password_hash TEXT NOT NULL,
+  email_alerts INTEGER NOT NULL DEFAULT 0,
   email_code_hash TEXT NOT NULL,
   sms_code_hash TEXT NOT NULL,
   email_sends INTEGER NOT NULL DEFAULT 1,
@@ -196,6 +198,12 @@ function migrate() {
     db.exec("ALTER TABLE users ADD COLUMN mobile TEXT NOT NULL DEFAULT ''");
     db.exec('ALTER TABLE users ADD COLUMN email_verified_at TEXT');
     db.exec('ALTER TABLE users ADD COLUMN phone_verified_at TEXT');
+  }
+  if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'email_alerts')) {
+    db.exec('ALTER TABLE users ADD COLUMN email_alerts INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!db.prepare('PRAGMA table_info(signups)').all().some((c) => c.name === 'email_alerts')) {
+    db.exec('ALTER TABLE signups ADD COLUMN email_alerts INTEGER NOT NULL DEFAULT 0');
   }
 }
 export const closeDb = () => db.close();

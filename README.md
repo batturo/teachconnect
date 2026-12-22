@@ -16,7 +16,8 @@ Four account types: **Teacher**, **School**, **Work Agency**, **College**.
 | Matching | A teacher is eligible when their highest education level, teaching qualification, total experience and subjects meet the vacancy's requirements (`server/src/matching.js`) |
 | Updates | Every eligible teacher (or their agency/college) gets the new vacancy in Updates; also application status, interviews, reminders |
 | Dashboard | Teachers see the vacancies they are eligible for, and upcoming interviews |
-| Search | Keyword, subject, city/area, minimum salary, "only eligible" filter, distance from the teacher's GPS pin |
+| Search | Open to everyone, no account needed (`/jobs`). Keyword, subject, school, board, city/area, minimum salary, distance radius and nearest-first sorting. Distance is measured from the visitor's current location (shared from the browser or app) or, for signed-in teachers, from their profile's GPS pin. Signed-in teachers can also filter to vacancies they're eligible for. Applying needs an account |
+| Job alerts by email | Teachers who sign up can turn on email alerts (on the sign-up form or in Updates). Each new vacancy they're eligible for is then emailed to them, as well as shown in Updates. Needs `SMTP_URL`; links in the email use `SITE_URL` (on Netlify the site address is used automatically) |
 | Apply / interview | Teachers apply; schools view full applicant profiles, shortlist, select, reject, schedule or reschedule interviews |
 | Our Faculty (schools) | Every teaching position at the school with its requirements, and who holds it. Add several identical positions at once and enter current staff. Hiring an applicant puts them in a position; removing a teacher re-posts the vacancy with the same requirements in one step (`/positions` routes in `server/src/app.js`) |
 | Sign-up with OTP | Teachers, schools, colleges and agencies sign up with name, email, mobile number and password, then enter two 6-digit codes, one emailed and one sent by SMS. The account is created only when both match. Codes are stored hashed and expire after 10 minutes; 5 wrong tries cancel the sign-up; a new code can be requested after 30 seconds (5 per sign-up); each email or number gets at most 5 codes an hour (`server/src/otp.js`). Teachers added by an agency or college need no codes |
@@ -55,6 +56,7 @@ Server environment variables:
 | `SMTP_URL`, `MAIL_FROM` | Enables email for reminders and interview invitations; without it mail is only logged |
 | `REMINDER_AFTER_DAYS`, `REMINDER_GRACE_DAYS` | Default 30 and 5 |
 | `SMS_PROVIDER` | `android-sms-gateway`, `textbee` or `webhook`; see "Sign-up codes" below |
+| `SITE_URL` | The website's address, for links in alert emails, e.g. `https://teachconnect-portal.netlify.app` |
 | `OTP_DEFAULT_COUNTRY_CODE` | Added to 10-digit mobile numbers, default `91` |
 | `OTP_REQUIRE_DELIVERY` | `1` turns off demo mode, so sign-up fails instead of showing codes on screen when email or SMS isn't set up |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | The administrator who approves schools and colleges. Without both there is no administrator, and new schools and colleges stay waiting. New-signup alerts are emailed to `ADMIN_EMAIL` when `SMTP_URL` is set |

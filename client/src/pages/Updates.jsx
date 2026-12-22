@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { api, useLoad, useSession, ago } from '../api.js';
 import { Loading, Empty, PageHead } from '../components/ui.jsx';
+import AlertsToggle from '../components/AlertsToggle.jsx';
 
 export default function Updates() {
   const { me, refresh } = useSession();
@@ -20,6 +21,7 @@ export default function Updates() {
   return (
     <>
       <PageHead title="Updates" sub={isSchool ? 'Applications and reminders about your vacancies.' : 'New vacancies you are eligible for, and news on your applications.'} />
+      {me.user.role === 'teacher' && <AlertsToggle />}
       <Loading state={state}>
         {(rows) => rows.length ? (
           <ul className="card list updates">

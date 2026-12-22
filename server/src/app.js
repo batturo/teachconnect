@@ -164,16 +164,70 @@ api.get('/meta', (req, res) => res.json({
   applicationStatuses: APPLICATION_STATUSES, interviewModes: INTERVIEW_MODES,
 }));
 
+// ---------- job search (shared by the public list and signed-in seekers) ----------
+const like = (v) => `%${v.replace(/[%_]/g, '')}%`;
+function coordsFrom(query) {
+  const lat = num(query.lat), lng = num(query.lng);
+  if (lat == null || lng == null || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return { lat, lng };
+}
+// origin: where distances are measured from (a {lat, lng} or a teacher with lat/lng), or null.
+function searchVacancies(query, { teacher = null, origin = null } = {}) {
+  const where = [LIVE], params = [];
+  const q = str(query.q, 100), subject = str(query.subject, 60), location = str(query.location, 100);
+  const board = str(query.board, 100);
+  if (q) {
+    where.push('(v.title LIKE ? OR v.subject LIKE ? OR v.description LIKE ? OR o.name LIKE ? OR o.address LIKE ?)');
+    params.push(...Array(5).fill(like(q)));
+  }
+  if (subject) { where.push('v.subject LIKE ?'); params.push(like(subject)); }
+  if (location) { where.push('o.address LIKE ?'); params.push(like(location)); }
+  if (board) { where.push('o.affiliation_body = ?'); params.push(board); }
+  const schoolId = num(query.school_id);
+  if (schoolId != null) { where.push('v.school_id = ?'); params.push(schoolId); }
+  const minSalary = num(query.min_salary);
+  if (minSalary != null) { where.push('COALESCE(v.salary_max, v.salary_min) >= ?'); params.push(minSalary); }
+
+  let rows = all(`${VACANCY_SELECT} WHERE ${where.join(' AND ')} ORDER BY v.created_at DESC LIMIT 500`, ...params)
+    .map((v) => decorate(v, teacher));
+  const from = origin ?? (teacher?.lat != null ? teacher : null);
+  for (const v of rows) v.distance_km = from ? distanceKm(from, { lat: v.school_lat, lng: v.school_lng }) : null;
+  const maxKm = num(query.max_km);
+  if (maxKm != null && from) rows = rows.filter((v) => v.distance_km != null && v.distance_km <= maxKm);
+  if (query.sort === 'distance') rows.sort((a, b) => (a.distance_km ?? Infinity) - (b.distance_km ?? Infinity));
+  if (query.sort === 'salary') rows.sort((a, b) => (b.salary_max ?? b.salary_min ?? 0) - (a.salary_max ?? a.salary_min ?? 0));
+  return { rows: rows.slice(0, 300), measuredFrom: from ? (origin ? 'location' : 'profile') : null };
+}
+
+// Anyone may browse open vacancies of approved schools; applying needs an account.
+api.get('/public/vacancies', wrap((req, res) => {
+  const { rows } = searchVacancies(req.query, { origin: coordsFrom(req.query) });
+  res.json(rows);
+}));
+api.get('/public/vacancies/:id', wrap((req, res) => {
+  const v = get(`${VACANCY_SELECT} WHERE v.id = ? AND ${LIVE}`, num(req.params.id));
+  if (!v) fail(404, 'This vacancy is not open any more.');
+  const from = coordsFrom(req.query);
+  res.json({ ...v, distance_km: from ? distanceKm(from, { lat: v.school_lat, lng: v.school_lng }) : null });
+}));
+// Choices for the search filters: schools with open vacancies, and their boards.
+api.get('/public/filters', wrap((req, res) => {
+  const schools = all(`SELECT o.user_id AS id, o.name, o.address, o.affiliation_body AS board, COUNT(*) AS open_count
+    FROM vacancies v JOIN orgs o ON o.user_id = v.school_id WHERE ${LIVE} GROUP BY o.user_id ORDER BY o.name`);
+  const boards = [...new Set(schools.map((s) => s.board).filter(Boolean))].sort();
+  res.json({ schools, boards });
+}));
+
 // ---------- sign-up with email + SMS codes ----------
 // Step 1 checks the details and sends both codes; step 2 creates the account once both codes match.
 // Teachers added by an agency or college are not accounts and need no codes.
-export function createAccount({ role, name, email, mobile, password_hash, verified = true }) {
+export function createAccount({ role, name, email, mobile, password_hash, verified = true, email_alerts = 0 }) {
   db.exec('BEGIN');
   try {
     const at = now();
     const { lastInsertRowid } = run(
-      'INSERT INTO users (role, email, password_hash, created_at, mobile, email_verified_at, phone_verified_at) VALUES (?,?,?,?,?,?,?)',
-      role, email, password_hash, at, mobile, verified ? at : null, verified ? at : null);
+      'INSERT INTO users (role, email, password_hash, created_at, mobile, email_verified_at, phone_verified_at, email_alerts) VALUES (?,?,?,?,?,?,?,?)',
+      role, email, password_hash, at, mobile, verified ? at : null, verified ? at : null, role === 'teacher' && email_alerts ? 1 : 0);
     const id = Number(lastInsertRowid);
     if (role === 'teacher') {
       run('INSERT INTO teachers (user_id, name, email, mobile, created_at, updated_at) VALUES (?,?,?,?,?,?)', id, name, email, mobile, at, at);
@@ -231,9 +285,9 @@ api.post('/auth/signup/start', rateLimit(20, 15 * 60 * 1000), wrap(async (req, r
   const [sentEmail, sentSms] = await Promise.all([otp.sendEmailCode(email, emailCode), otp.sendSmsCode(mobile, smsCode)]);
   const at = now();
   run('DELETE FROM signups WHERE email = ? OR expires_at < ?', email, at);
-  run(`INSERT INTO signups (id, role, name, email, mobile, password_hash, email_code_hash, sms_code_hash,
-         email_sent_at, sms_sent_at, expires_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-    id, role, name, email, mobile, hashPassword(password), otp.hashCode(id, emailCode), otp.hashCode(id, smsCode),
+  run(`INSERT INTO signups (id, role, name, email, mobile, password_hash, email_alerts, email_code_hash, sms_code_hash,
+         email_sent_at, sms_sent_at, expires_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, role, name, email, mobile, hashPassword(password), req.body.email_alerts === true ? 1 : 0, otp.hashCode(id, emailCode), otp.hashCode(id, smsCode),
     at, at, new Date(Date.now() + otp.CODE_TTL_MS).toISOString(), at);
   recordSend(email); recordSend(mobile);
   res.status(201).json({
@@ -361,6 +415,13 @@ api.get('/me', wrap((req, res) => {
   res.json({ user, profile, unread });
 }));
 
+// Teachers choose whether new vacancies they are eligible for are also emailed to them.
+api.put('/settings/alerts', requireRole('teacher'), wrap((req, res) => {
+  const on = req.body.email_alerts === true ? 1 : 0;
+  run('UPDATE users SET email_alerts = ? WHERE id = ?', on, req.user.id);
+  res.json({ email_alerts: on });
+}));
+
 api.put('/profile', wrap((req, res) => {
   const { user } = req;
   if (user.role === 'teacher') {
@@ -431,27 +492,16 @@ const seeker = requireRole('teacher', 'agency', 'college');
 // Search. Optional teacher_id (agency/college) adds eligibility + distance for that teacher.
 api.get('/vacancies', seeker, wrap((req, res) => {
   const { user } = req;
-  const where = [LIVE], params = [];
-  const like = (v) => `%${v.replace(/[%_]/g, '')}%`;
-  const q = str(req.query.q, 100), subject = str(req.query.subject, 60), location = str(req.query.location, 100);
-  if (q) {
-    where.push('(v.title LIKE ? OR v.subject LIKE ? OR v.description LIKE ? OR o.name LIKE ? OR o.address LIKE ?)');
-    params.push(...Array(5).fill(like(q)));
-  }
-  if (subject) { where.push('v.subject LIKE ?'); params.push(like(subject)); }
-  if (location) { where.push('o.address LIKE ?'); params.push(like(location)); }
-  const minSalary = num(req.query.min_salary);
-  if (minSalary != null) { where.push('COALESCE(v.salary_max, v.salary_min) >= ?'); params.push(minSalary); }
-
   const teacher = user.role === 'teacher' ? myTeachers(user)[0]
     : req.query.teacher_id ? teacherFor(user, req.query.teacher_id) : null;
-  let rows = all(`${VACANCY_SELECT} WHERE ${where.join(' AND ')} ORDER BY v.created_at DESC LIMIT 300`, ...params)
-    .map((v) => decorate(v, teacher));
+  // A position from the device ("use my current location") wins over the profile's GPS pin.
+  let { rows, measuredFrom } = searchVacancies(req.query, { teacher, origin: coordsFrom(req.query) });
   if (req.query.eligible === '1' && teacher) rows = rows.filter((v) => v.eligible);
   if (teacher) {
     const applied = new Set(all('SELECT vacancy_id FROM applications WHERE teacher_id = ?', teacher.id).map((a) => a.vacancy_id));
     rows.forEach((v) => { v.applied = applied.has(v.id); });
   }
+  res.set('x-distance-from', measuredFrom || 'none');
   res.json(rows);
 }));
 
@@ -516,10 +566,25 @@ api.post('/vacancies', school, wrap((req, res) => {
 
 // Put the new vacancy in the Updates section of every eligible teacher
 // (or of the agency/college that manages them).
+const siteUrl = () => (process.env.SITE_URL || process.env.URL || '').replace(/\/+$/, '');
+function emailAlert(to, vacancy, org) {
+  const link = siteUrl() ? `${siteUrl()}/jobs/${vacancy.id}` : '';
+  const salary = vacancy.salary_min || vacancy.salary_max
+    ? `Salary: ₹${[vacancy.salary_min, vacancy.salary_max].filter(Boolean).map((n) => n.toLocaleString('en-IN')).join(' – ')} / month\n` : '';
+  sendMail(to, `New teaching job for you: ${vacancy.title} at ${org.name}`,
+    `A school has posted a vacancy that matches your qualifications.\n\n${vacancy.title}${vacancy.subject ? ` (${vacancy.subject})` : ''}\n`
+    + `${org.name}${org.address ? ', ' + org.address : ''}\n${salary}${link ? `\nSee it and apply: ${link}\n` : ''}`
+    + `\nYou get these emails because you turned on job alerts in TeachConnect. Turn them off in Updates.`);
+}
+
 function announce(vacancy, org) {
   for (const t of all('SELECT * FROM teachers').map(parseTeacher)) {
     if (!eligibility(t, vacancy).eligible) continue;
     const managed = t.user_id == null;
+    if (!managed) {
+      const u = get('SELECT email, email_alerts FROM users WHERE id = ?', t.user_id);
+      if (u?.email_alerts) emailAlert(u.email, vacancy, org);
+    }
     notify(teacherOwner(t), {
       type: 'new_vacancy',
       title: managed ? `New vacancy for ${t.name}: ${vacancy.title}` : `New vacancy you are eligible for: ${vacancy.title}`,

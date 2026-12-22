@@ -32,10 +32,59 @@ function InterviewBox({ a }) {
   );
 }
 
+function SchoolLine({ v }) {
+  return (
+    <>
+      <p className="vc-school">{v.school_name}{v.school_board && <span className="muted"> · {v.school_board}</span>}</p>
+      <p className="muted small">
+        {v.school_address}{v.distance_km != null && ` · ${v.distance_km} km from you`}
+        {v.school_lat != null && <> · <a href={`https://www.openstreetmap.org/?mlat=${v.school_lat}&mlon=${v.school_lng}#map=15/${v.school_lat}/${v.school_lng}`} target="_blank" rel="noreferrer">View on map</a></>}
+        {v.school_website && <> · <a href={/^https?:/.test(v.school_website) ? v.school_website : `https://${v.school_website}`} target="_blank" rel="noreferrer">Website</a></>}
+      </p>
+      <p className="muted small">Posted {dateText(v.created_at)}</p>
+    </>
+  );
+}
+
+// A visitor who is not logged in sees the full vacancy, and is asked to sign up or log in to apply.
+function PublicJobDetail({ id, params }) {
+  const at = params.get('lat') && params.get('lng') ? `?lat=${params.get('lat')}&lng=${params.get('lng')}` : '';
+  const state = useLoad(`/public/vacancies/${id}${at}`);
+  const next = encodeURIComponent(`/jobs/${id}`);
+  return (
+    <Loading state={state}>
+      {(v) => (
+        <div className="stack narrow">
+          <div><Link className="small" to="/jobs">← All jobs</Link></div>
+          <section className="card">
+            <h1>{v.title}</h1>
+            <SchoolLine v={v} />
+            <VacancyDetails v={v} />
+          </section>
+          <section className="card stack">
+            <h2>Apply for this job</h2>
+            <p>Create a free teacher account to apply. Your profile is shared with the school, and you'll see straight away whether you meet the requirements.</p>
+            <label className="muted small">Tip: turn on job alerts when you sign up, and we'll email you new vacancies that match your qualifications.</label>
+            <div className="actions wrap">
+              <Link className="btn btn-primary" to={`/register?role=teacher&alerts=1&next=${next}`}>Sign up to apply</Link>
+              <Link className="btn btn-outline" to={`/login?next=${next}`}>I already have an account</Link>
+            </div>
+          </section>
+        </div>
+      )}
+    </Loading>
+  );
+}
+
 export default function JobDetail() {
   const { id } = useParams();
   const [params] = useSearchParams();
   const { me } = useSession();
+  if (!me) return <PublicJobDetail id={id} params={params} />;
+  return <SignedInJobDetail id={id} params={params} me={me} />;
+}
+
+function SignedInJobDetail({ id, params, me }) {
   const state = useLoad(`/vacancies/${id}`);
   const [note, setNote] = useState('');
   const { busy, error, run } = useAction();
@@ -59,13 +108,7 @@ export default function JobDetail() {
             <div><button className="link small" onClick={() => history.back()}>← Back</button></div>
             <section className="card">
               <h1>{v.title}</h1>
-              <p className="vc-school">{v.school_name}{v.school_board && <span className="muted"> · {v.school_board}</span>}</p>
-              <p className="muted small">
-                {v.school_address}{v.distance_km != null && ` · ${v.distance_km} km from you`}
-                {v.school_lat != null && <> · <a href={`https://www.openstreetmap.org/?mlat=${v.school_lat}&mlon=${v.school_lng}#map=15/${v.school_lat}/${v.school_lng}`} target="_blank" rel="noreferrer">View on map</a></>}
-                {v.school_website && <> · <a href={/^https?:/.test(v.school_website) ? v.school_website : `https://${v.school_website}`} target="_blank" rel="noreferrer">Website</a></>}
-              </p>
-              <p className="muted small">Posted {dateText(v.created_at)}</p>
+              <SchoolLine v={v} />
               <VacancyDetails v={v} />
             </section>
 

@@ -257,3 +257,16 @@ input[type='checkbox'] { width: 20px; min-height: 20px; height: 20px; accent-col
 .resend { align-self: flex-start; }
 .link-button { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
 .code-input::placeholder { letter-spacing: normal; font-size: 1rem; }
+
+/* ---------- public job search and alerts ---------- */
+.alert-info { background: #e8f2f7; color: #0f3d52; }
+.alerts-cta { align-items: center; }
+.location-row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; margin-top: 14px; }
+.switch-row { display: flex; gap: 16px; justify-content: space-between; align-items: center; cursor: pointer; }
+.switch-row > span { display: flex; flex-direction: column; gap: 2px; }
+.switch-row input[type=checkbox] { appearance: none; flex: none; width: 46px; height: 26px; border-radius: 13px; background: #c9d3d8; position: relative; cursor: pointer; transition: background .15s; }
+.switch-row input[type=checkbox]::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+.switch-row input[type=checkbox]:checked { background: var(--primary, #0f4c5c); }
+.switch-row input[type=checkbox]:checked::after { transform: translateX(20px); }
+.switch-row input[type=checkbox]:focus-visible { outline: 2px solid var(--primary, #0f4c5c); outline-offset: 2px; }
+.hero-link { color: #fff; }
